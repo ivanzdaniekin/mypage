@@ -1,5 +1,5 @@
 import { config } from './leads-config.js?v=telegram-v2';
-import { attributionFromSearch } from './attribution.js';
+import { applicationAttribution } from './attribution-ui.js';
 const dialog = document.querySelector('#application');
 const closeButton = dialog.querySelector('.application-close');
 const applicationHash = '#application';
@@ -9,22 +9,6 @@ const countryCode = form.querySelector('#candidate-country-code');
 const otherCode = form.querySelector('#candidate-other-code');
 const button = form.querySelector('button[type="submit"]');
 const ukrainian = document.documentElement.lang === 'uk';
-let attributionChoice;
-if (config.attributionEnabled === true) {
-  const label = document.createElement('label');
-  label.className = 'consent';
-  attributionChoice = document.createElement('input');
-  attributionChoice.type = 'checkbox';
-  attributionChoice.name = 'attributionConsent';
-  label.append(attributionChoice, document.createTextNode(ukrainian
-    ? ' Необов’язково: дозволяю зберегти й передати із заявкою до закритої групи Telegram мітки джерела цієї заявки для оцінювання каналів звернень. Відмова не впливає на підбір роботи. '
-    : ' Необязательно: разрешаю сохранить и передать с заявкой в закрытую группу Telegram метки источника этой заявки для оценки каналов обращений. Отказ не влияет на подбор работы. '));
-  const link = document.createElement('a');
-  link.href = '/mypage/privacy/#attribution';
-  link.textContent = ukrainian ? 'Докладніше про джерело заявки (російською та польською)' : 'Подробнее об источнике заявки';
-  label.append(link);
-  form.querySelector('#anti-spam').before(label);
-}
 const copy = ukrainian ? {
   instructions: 'Заповніть поля та підтвердьте згоду. Не надсилайте документи або чутливі дані.',
   widgetError: 'Перевірка захисту недоступна. Спробуйте пізніше.',
@@ -192,7 +176,8 @@ form.addEventListener('submit', async event => {
   const job = data.job.replace(/[\r\n\t]+/g, ' ').trim();
   const fields = {name:data.name.trim(), contact, city:data.city.trim(), job,
     consent:data.consent === 'yes', privacyVersion:config.privacyVersion};
-  if (attributionChoice?.checked) fields.attribution = attributionFromSearch(location.search);
+  const attribution = applicationAttribution();
+  if (attribution) fields.attribution = attribution;
   const serialized = JSON.stringify(fields);
   // Preserve request ID on retry of identical content; never store personal data in browser storage.
   if (!attempt || attempt.content !== serialized) attempt = {id:crypto.randomUUID(),content:serialized};

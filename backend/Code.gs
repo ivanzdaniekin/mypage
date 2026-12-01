@@ -11,7 +11,7 @@ var ATTRIBUTION_NOTICE = 'mypage-attribution-2026-12-01-v1';
 var ATTRIBUTION_TAGS = Object.freeze({
   utm_source: Object.freeze(['facebook','instagram','threads','google','direct','unknown']),
   utm_medium: Object.freeze(['social','paid_social','cpc','organic','referral','email','none']),
-  utm_campaign: Object.freeze(['pl_general']),
+  utm_campaign: Object.freeze(['recruiter_promotion','pl_general']),
   utm_content: Object.freeze(['bio','post','reel','story','thread','link']),
   utm_term: Object.freeze(['general','housing','no_polish'])
 });

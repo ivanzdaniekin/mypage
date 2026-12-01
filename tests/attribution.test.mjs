@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {ATTRIBUTION_NOTICE,attributionFromSearch,normalizeAttribution,saveDigestFields} from '../assets/attribution.js';
+import {ATTRIBUTION_NOTICE,ATTRIBUTION_TAGS,attributionLink,attributionFromSearch,normalizeAttribution,saveDigestFields} from '../assets/attribution.js';
 import {handle,hmac,validate,verifySaveReceipt} from '../backend/worker.mjs';
 import {reconciliationPlan} from '../backend/reconciliation.mjs';
 import {harness} from './apps-harness.mjs';
@@ -40,7 +40,7 @@ test('URL/current-page parser excludes PII, URLs, controls, unknown tags and exc
 });
 test('Worker and actual Code.gs normalization match for all fields and hostile inputs',()=>{
  const h=harness();
- for(const value of [undefined,'facebook','FB','instagram','ig','threads','google','direct','unknown','social','paid-social','pl_general','bio','housing','https://invalid','Synthetic Person','x'.repeat(500),'a\n','\u202efacebook']){
+ for(const value of [undefined,'facebook','FB','instagram','ig','threads','google','direct','unknown','social','paid-social','pl_general','recruiter_promotion','bio','housing','https://invalid','Synthetic Person','x'.repeat(500),'a\n','\u202efacebook']){
   const input={noticeVersion:ATTRIBUTION_NOTICE,consent:true,...Object.fromEntries(['utm_source','utm_medium','utm_campaign','utm_content','utm_term'].map(k=>[k,value]))};
   assert.deepEqual(JSON.parse(JSON.stringify(h.ctx.normalizeAttribution(input))),normalizeAttribution(input));
  }
@@ -133,4 +133,55 @@ test('parallel request-ID recovery and lock contention cannot duplicate source r
 test('operator source withdrawal clears its one-shot permission after lock contention',()=>{
  const s=service();s.h.props.MYPAGE_ATTRIBUTION_WITHDRAW_REQUEST_ID=id;s.h.props.MYPAGE_ATTRIBUTION_WITHDRAW_ALLOWED='true';s.h.setLocked(true);
  assert.throws(()=>s.h.ctx.withdrawOwnerAttribution());assert.equal(s.h.props.MYPAGE_ATTRIBUTION_WITHDRAW_ALLOWED,'false');s.h.setLocked(false);assert.equal(s.h.data['Лист1'].length,1);
+});
+
+test('bounded campaign taxonomy is identical in browser, Worker and Apps Script',()=>{
+ const h=harness();
+ assert.deepEqual(ATTRIBUTION_TAGS.utm_campaign,['recruiter_promotion','pl_general']);
+ for(const campaign of [...ATTRIBUTION_TAGS.utm_campaign,'candidate_123','summer_2027']) {
+  const a=attributionFromSearch('?utm_campaign='+campaign);
+  assert.equal(a.utm_campaign,ATTRIBUTION_TAGS.utm_campaign.includes(campaign)?campaign:'');
+  assert.deepEqual(JSON.parse(JSON.stringify(h.ctx.normalizeAttribution(a))),a);
+  assert.deepEqual(validate({...lead,attribution:a},lead.privacyVersion).attribution,a);
+ }
+});
+test('navigation carries only approved common tags and never consent, IDs or hash-only links',()=>{
+ const current='https://ivanzdaniekin.github.io/mypage/?utm_source=ig&utm_campaign=recruiter_promotion&fbclid=do-not-copy&email=synthetic%40example.invalid#application';
+ const result=new URL(attributionLink('/mypage/uk/vakansii/#application',current),current);
+ assert.equal(result.search,'?utm_source=instagram&utm_campaign=recruiter_promotion');assert.equal(result.hash,'#application');
+ for(const href of ['#application','#contacts','https://outside.invalid/','mailto:synthetic@example.invalid','/mypage/privacy/','/mypage/manual-form-test/'])assert.equal(attributionLink(href,current),href);
+ assert.equal(attributionLink('/mypage/vakansii/','https://ivanzdaniekin.github.io/mypage/?utm_campaign=Synthetic%20Person&fbclid=anything'),'/mypage/vakansii/');
+ assert.equal(attributionLink('/mypage/uk/','https://ivanzdaniekin.github.io/mypage/'),'/mypage/uk/');
+ assert.equal(attributionLink('/mypage/uk/','https://ivanzdaniekin.github.io/mypage/?utm_source=facebook&utm_source=google'),'/mypage/uk/');
+ for(const source of ['facebook%0A','https%3A%2F%2Fexample.invalid','Synthetic%20Person'])assert.equal(attributionLink('/mypage/uk/','https://ivanzdaniekin.github.io/mypage/?utm_source='+source),'/mypage/uk/');
+});
+test('staged installation and feature-only rollback preserve ordinary applications and Telegram formatting',async()=>{
+ for(const [worker,apps,metadata] of [[false,false,false],[false,false,true],[false,true,true],[true,true,true],[false,false,true]]) {
+  const s=service(worker);s.h.props.MYPAGE_ATTRIBUTION_ENABLED=String(apps);
+  if(!metadata)delete s.h.data.MypageAttributionV1;
+  const response=await handle(s.request({attribution:undefined}),s.env,s.transport);
+  assert.equal(response.status,200);assert.equal((await response.json()).saved,true);
+  assert.equal(s.h.data.MypageJournalV2[1][8],'SAVED');assert.equal(s.db.prepare('SELECT saved FROM receipts').get().saved,1);
+  assert.match(s.h.ctx.detailedNotificationText_(s.h.data.MypageJournalV2[1]),/Источник \(UTM\): unknown/);assert.equal(s.h.notifications(),0);
+ }
+ const s=service();await handle(s.request(),s.env,s.transport);
+ s.h.props.MYPAGE_ATTRIBUTION_ENABLED='false';s.env.ATTRIBUTION_ENABLED='false';
+ assert.match(s.h.ctx.detailedNotificationText_(s.h.data.MypageJournalV2[1]),/Кампания: pl_general/);
+ s.h.props.MYPAGE_RETENTION_ENABLED='true';s.h.data.MypageJournalV2[1][3]=new Date(Date.now()-230*86400000).toISOString();s.h.ctx.privacyMaintenance_();
+ assert.ok(s.h.data.MypageAttributionV1[1].every(v=>v===''));assert.equal(s.h.notifications(),0);
+});
+
+test('incompatible upstream flag never acknowledges attributed save; normal application remains available',async()=>{
+ const s=service();s.h.props.MYPAGE_ATTRIBUTION_ENABLED='false';
+ const response=await handle(s.request(),s.env,s.transport);assert.equal(response.status,502);assert.equal((await response.json()).saved,false);
+ assert.equal(s.h.data['Лист1'].length,1);assert.equal(s.db.prepare('SELECT saved FROM receipts').get().saved,0);
+ const normal=service();normal.h.props.MYPAGE_ATTRIBUTION_ENABLED='false';
+ assert.equal((await handle(normal.request({attribution:undefined}),normal.env,normal.transport)).status,200);
+});
+test('legacy-only upstream confirmation cannot acknowledge the extended attribution contract',async()=>{
+ const s=service();
+ const transport=async(url,options)=>String(url).includes('siteverify')?s.transport(url,options):Response.json(s.h.post(lead));
+ const response=await handle(s.request(),s.env,transport);assert.equal(response.status,502);assert.equal((await response.json()).saved,false);
+ assert.equal(s.h.data['Лист1'].length,2);assert.equal(s.h.data.MypageJournalV2[1][8],'SAVED');assert.equal(s.db.prepare('SELECT saved FROM receipts').get().saved,0);
+ assert.equal(s.h.notifications(),0);
 });

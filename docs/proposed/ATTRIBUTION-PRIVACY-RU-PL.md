@@ -16,6 +16,8 @@ UTM, связанные с UUID заявки/контактом, нельзя о
 
 Если вы отдельно разрешите, при отправке заявки мы прочитаем из URL текущей страницы общие метки utm_source, utm_medium, utm_campaign, utm_content и utm_term, чтобы понимать, из какого канала поступило обращение, и оценивать каналы привлечения. Принимаются только разрешённые общие коды; имена, контакты, полные URL, идентификаторы посетителей и произвольные значения для этой цели не собираются. Отсутствующий источник обозначается unknown; это не подтверждает прямой переход.
 
+После отдельного разрешения общие метки также добавляются к внутренним ссылкам между основными страницами и языковыми версиями. Без разрешения ссылки не меняются. При снятии отметки исходные ссылки восстанавливаются. Согласие не включается в ссылку и не сохраняется между страницами: на новой странице, при возврате назад или открытии скопированного адреса нужно выбрать его заново. Можно отказаться и отправить обычную заявку без меток. Общие метки могут оставаться в истории браузера, технических логах хостинга и скопированных ссылках; не включайте в исходные URL личные сведения. Кампании ограничены кодами recruiter_promotion и pl_general, а не идентификаторами людей.
+
 Метки связаны с номером заявки и поэтому обрабатываются как персональные данные. Основание дополнительной обработки — ваше отдельное добровольное согласие, статья 6(1)(a) GDPR. Отказ не влияет на возможность отправить заявку и получить подбор работы. Это согласие не разрешает рекламные рассылки.
 
 Данные проходят через Cloudflare Worker в Google Apps Script и отдельную вкладку Google Sheets; источник и код кампании также могут включаться в уведомление существующей закрытой группы Telegram. Получатели, ограничения доступа и международные передачи описываются в соответствующих разделах основной политики. Полный Referer и IP для этой маркетинговой цели не сохраняются; cookies, localStorage и sessionStorage для атрибуции не используются.
@@ -27,6 +29,8 @@ UTM, связанные с UUID заявки/контактом, нельзя о
 ### Źródło zgłoszenia — osobny, dobrowolny wybór
 
 Jeżeli udzielisz osobnej zgody, podczas wysyłania zgłoszenia odczytamy z adresu bieżącej strony ogólne oznaczenia utm_source, utm_medium, utm_campaign, utm_content i utm_term, aby rozpoznać kanał pozyskania zgłoszenia i oceniać kanały dotarcia. Akceptowane są wyłącznie dozwolone ogólne kody; imiona, dane kontaktowe, pełne adresy URL, identyfikatory odwiedzających i dowolny tekst nie są zbierane w tym celu. Brak źródła oznaczany jest jako unknown i nie potwierdza wejścia bezpośredniego.
+
+Po udzieleniu osobnej zgody ogólne oznaczenia są także dodawane do wewnętrznych linków pomiędzy głównymi stronami i wersjami językowymi. Bez zgody linki nie są zmieniane. Po odznaczeniu przywracane są pierwotne linki. Zgoda nie jest częścią linku ani nie jest zachowywana pomiędzy stronami: na nowej stronie, po powrocie lub otwarciu skopiowanego adresu wybór trzeba powtórzyć. Można odmówić i wysłać zwykłe zgłoszenie bez oznaczeń. Ogólne oznaczenia mogą pozostać w historii przeglądarki, technicznych logach hostingu i skopiowanych linkach; nie umieszczaj danych osobowych w adresach wejściowych. Kampanie są ograniczone do kodów recruiter_promotion i pl_general, bez identyfikatorów osób.
 
 Oznaczenia są powiązane z numerem zgłoszenia, dlatego są traktowane jako dane osobowe. Podstawą dodatkowego przetwarzania jest osobna, dobrowolna zgoda, art. 6 ust. 1 lit. a RODO. Odmowa nie wpływa na wysłanie zgłoszenia ani dobór pracy. Zgoda nie obejmuje wysyłek reklamowych.
 
