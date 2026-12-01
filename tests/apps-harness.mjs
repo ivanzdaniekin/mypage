@@ -1,7 +1,7 @@
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {createHmac,randomUUID} from 'node:crypto';
-export function harness() {
+export function harness({source} = {}) {
  const data={'Лист1':[['Дата и время','Имя','Телефон / Telegram','Город','Интересующая работа','Источник','Статус']]};
  let locked=false,fail='',notifications=0,telegramResult='unknown';
  const props={MYPAGE_ENABLED:'true',MYPAGE_SHEET_ID:'offline',MYPAGE_SIGNING_SECRET:'offline-key',MYPAGE_PRIVACY_VERSION:'test-v2',MYPAGE_NOTIFICATIONS_ENABLED:'false'};
@@ -31,7 +31,7 @@ export function harness() {
   SpreadsheetApp:{openById:()=>book,getActiveSpreadsheet:()=>book,flush(){}},
   ContentService:{MimeType:{JSON:'json'},createTextOutput:s=>({setMimeType(){return this},getContent:()=>s})},
   UrlFetchApp:{fetch(){notifications++;if(telegramResult==='unknown')throw Error('offline');if(telegramResult==='rate')return {getResponseCode:()=>429,getContentText:()=>'{"ok":false,"parameters":{"retry_after":600}}'};if(telegramResult==='rejected')return {getResponseCode:()=>403,getContentText:()=>'{"ok":false}'};return {getResponseCode:()=>200,getContentText:()=>'{"ok":true,"result":{"message_id":1}}'}}},Date,JSON};
- vm.createContext(ctx);vm.runInContext(readFileSync(new URL('../backend/Code.gs',import.meta.url),'utf8'),ctx);
+ vm.createContext(ctx);vm.runInContext(source ?? readFileSync(new URL('../backend/Code.gs',import.meta.url),'utf8'),ctx);
  props.MYPAGE_ENABLED='false';ctx.setupMypage();ctx.setupPrivacyMaintenance();props.MYPAGE_ENABLED='true';
  function post(p,key=props.MYPAGE_SIGNING_SECRET){const timestamp=Math.floor(Date.now()/1000),payload=JSON.stringify(p);return JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({timestamp,payload,signature:createHmac('sha256',key).update(timestamp+'.'+payload).digest('hex')})}}).getContent());}
  return {ctx,props,data,post,fail:value=>{fail=value},setLocked:v=>{locked=v},notifications:()=>notifications,telegramOK:()=>{telegramResult='ok'},telegramMode:v=>{telegramResult=v}};
