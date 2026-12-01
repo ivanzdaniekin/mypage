@@ -6,6 +6,121 @@
 var MYPAGE_POLICY_VERSION='mypage-privacy-2026-11-04-v1';
 var MYPAGE_TELEGRAM_POLICY_VERSION='mypage-privacy-2026-11-05-v2';
 var JOURNAL_HEADERS = ['request_id','digest','fingerprint','created','target_row','payload_b64','consent_at','privacy_version','state','telegram_status','attempts','next_attempt','last_code'];
+// Public campaign taxonomy, not visitor identifiers. Extend only after owner review.
+var ATTRIBUTION_NOTICE = 'mypage-attribution-2026-12-01-v1';
+var ATTRIBUTION_TAGS = Object.freeze({
+  utm_source: Object.freeze(['facebook','instagram','threads','google','direct','unknown']),
+  utm_medium: Object.freeze(['social','paid_social','cpc','organic','referral','email','none']),
+  utm_campaign: Object.freeze(['pl_general']),
+  utm_content: Object.freeze(['bio','post','reel','story','thread','link']),
+  utm_term: Object.freeze(['general','housing','no_polish'])
+});
+var aliases = {fb:'facebook',ig:'instagram'};
+function normalizeAttribution(input) {
+  if(input === undefined) return undefined;
+  if(!input || typeof input !== 'object' || Array.isArray(input) ||
+      input.consent !== true || input.noticeVersion !== ATTRIBUTION_NOTICE) throw Error('attribution');
+  const out = {noticeVersion:ATTRIBUTION_NOTICE,consent:true};
+  for(const key of Object.keys(ATTRIBUTION_TAGS)) {
+    const raw = input[key];
+    let value = typeof raw === 'string' && raw.length <= 48 && !/[\u0000-\u001f\u007f-\u009f]/.test(raw)
+      ? raw.trim().toLowerCase().replace(/-/g,'_') : '';
+    if(!/^[a-z][a-z0-9_]{0,47}$/.test(value)) value = '';
+    if(key === 'utm_source') value = aliases[value] || value;
+    out[key] = ATTRIBUTION_TAGS[key].includes(value) ? value : key === 'utm_source' ? 'unknown' : '';
+  }
+  return out;
+}
+
+function saveDigestFields(lead) {
+  const fields = [lead.name,lead.contact,lead.city,lead.job,lead.consent,lead.privacyVersion];
+  if(lead.attribution !== undefined) fields.push(normalizeAttribution(lead.attribution));
+  return fields;
+}
+
+
+var ATTRIBUTION_HEADERS = ['request_id','utm_source','utm_medium','utm_campaign','utm_content','utm_term','attribution_consent','notice_version','consent_at','received_at'];
+// Additive owner-run migration; never edits existing lead/journal columns or backfills rows.
+function setupAttribution() {
+  if(props_().getProperty('MYPAGE_ATTRIBUTION_ENABLED')==='true')throw Error('DISABLE_ATTRIBUTION_FIRST');
+  var lock=LockService.getScriptLock();lock.waitLock(10000);
+  try {var book=book_();if(!book.getSheetByName('MypageAttributionV1'))book.insertSheet('MypageAttributionV1').getRange(1,1,1,10).setValues([ATTRIBUTION_HEADERS]);SpreadsheetApp.flush();attributionSheet_();}
+  finally {lock.releaseLock();}
+}
+function attributionSheet_() {
+  var sheet=book_().getSheetByName('MypageAttributionV1');
+  if(!sheet||JSON.stringify(sheet.getRange(1,1,1,10).getValues()[0])!==JSON.stringify(ATTRIBUTION_HEADERS))throw Error('ATTRIBUTION_SCHEMA');
+  return sheet;
+}
+function attributionValues_(r) {
+  var a=payload_(r).attribution;
+  return [r[0],a?a.utm_source:'unknown',a?a.utm_medium:'',a?a.utm_campaign:'',a?a.utm_content:'',a?a.utm_term:'',a?'true':'false',a?a.noticeVersion:'',a?r[6]:'',r[3]];
+}
+function confirmAttribution_(r,write) {
+  var a=payload_(r).attribution;
+  if(!a&&props_().getProperty('MYPAGE_ATTRIBUTION_ENABLED')!=='true')return;
+  var sheet=attributionSheet_(),target=Number(r[4]),expected=attributionValues_(r);
+  if(!Number.isInteger(target)||target<2)throw Error('ROW_CONFLICT');
+  if(target>sheet.getMaxRows()) {
+    if(!write)throw Error('ROW_CONFLICT');
+    sheet.insertRowsAfter(sheet.getMaxRows(),target-sheet.getMaxRows());
+  }
+  var current=sheet.getRange(target,1,1,10).getValues()[0];
+  if(current.every(function(v){return v===''||v===null;})&&write) {
+    sheet.getRange(target,1,1,10).setNumberFormat('@').setValues([expected.map(function(v){return "'"+String(v);})]);SpreadsheetApp.flush();
+    current=sheet.getRange(target,1,1,10).getValues()[0];
+  }
+  if(current.some(function(v,i){return String(v)!==String(expected[i]);}))throw Error('ATTRIBUTION_CONFLICT');
+}
+function eraseAttribution_(r) {
+  var sheet=book_().getSheetByName('MypageAttributionV1');
+  if(!sheet){if(payload_(r).attribution)throw Error('ATTRIBUTION_SCHEMA');return;}
+  attributionSheet_();
+  var target=Number(r[4]);if(!Number.isInteger(target)||target<2)throw Error('ROW_CONFLICT');
+  if(target>sheet.getMaxRows()){if(payload_(r).attribution)throw Error('ROW_CONFLICT');return;}
+  var current=sheet.getRange(target,1,1,10).getValues()[0];
+  if(current.every(function(v){return v===''||v===null;}))return;
+  if(current[0]!==r[0])throw Error('ATTRIBUTION_CONFLICT');
+  sheet.getRange(target,1,1,10).clearContent();SpreadsheetApp.flush();
+}
+function attributionNotification_(r) {
+  var a=attributionRevoked_(r)?undefined:payload_(r).attribution;
+  if(a)a=normalizeAttribution(a);
+  return 'Источник (UTM): '+(a?a.utm_source:'unknown')+(a&&a.utm_campaign?'\nКампания: '+a.utm_campaign:'');
+}
+function attributionRevoked_(r) {
+  var sheet=book_().getSheetByName('MypageAttributionV1');
+  if(!sheet||Number(r[4])>sheet.getMaxRows())return false;
+  var row=sheet.getRange(Number(r[4]),1,1,10).getValues()[0];
+  return row[0]===r[0]&&row[6]==='withdrawn';
+}
+// Owner-only, explicitly gated. Removes only attribution; never sends/edits Telegram.
+function withdrawOwnerAttribution() {
+  var p=props_(),id=p.getProperty('MYPAGE_ATTRIBUTION_WITHDRAW_REQUEST_ID');
+  if(p.getProperty('MYPAGE_ATTRIBUTION_WITHDRAW_ALLOWED')!=='true'||!/^[0-9a-f-]{36}$/i.test(id||''))throw Error('WITHDRAWAL_NOT_APPROVED');
+  var lock=LockService.getScriptLock(),acquired=false;
+  try {
+    lock.waitLock(10000);acquired=true;
+    var s=sheets_(),rows=s.journal.getDataRange().getValues(),matches=[];
+    for(var i=1;i<rows.length;i++)if(rows[i][0]===id)matches.push(i);
+    if(matches.length!==1)throw Error('ID_CONFLICT');
+    var index=matches[0],r=rows[index],sheet=attributionSheet_();
+    if(r[8]!=='SAVED')throw Error('PREPARED_REVIEW');
+    var target=Number(r[4]);
+    if(!Number.isInteger(target)||target<2||target>s.leads.getMaxRows()||target>sheet.getMaxRows()||s.leads.getRange(target,6).getValues()[0][0]!=='mypage / '+id)throw Error('ROW_CONFLICT');
+    var existing=sheet.getRange(target,1,1,10).getValues()[0];
+    if(existing[0]!==id)throw Error('ATTRIBUTION_CONFLICT');
+    if(!attributionRevoked_(r))confirmAttribution_(r,false);
+    // Durable revocation precedes payload scrubbing, so a crash cannot resend campaign tags.
+    var marker=[id,'unknown','','','','','withdrawn','',new Date().toISOString(),r[3]];
+    sheet.getRange(Number(r[4]),1,1,10).setNumberFormat('@').setValues([marker.map(function(v){return "'"+String(v);})]);SpreadsheetApp.flush();
+    var application=payload_(r);delete application.attribution;
+    // Keep only the original HMAC commitment for security, never the source values.
+    s.journal.getRange(index+1,6).setValue(Utilities.base64Encode(JSON.stringify(application),Utilities.Charset.UTF_8));SpreadsheetApp.flush();
+    return {withdrawn:true,requestId:id,applicationRetained:true,telegramReviewRequired:r[9]==='sent'||r[9]==='needs_review'};
+  } finally {p.setProperty('MYPAGE_ATTRIBUTION_WITHDRAW_ALLOWED','false');if(acquired)lock.releaseLock();}
+}
+
 function props_() { return PropertiesService.getScriptProperties(); }
 function json_(p) { return ContentService.createTextOutput(JSON.stringify(p)).setMimeType(ContentService.MimeType.JSON); }
 function mac_(s,key) { return Utilities.computeHmacSha256Signature(s,key,Utilities.Charset.UTF_8).map(function(b){return ('0'+((b+256)%256).toString(16)).slice(-2);}).join(''); }
@@ -22,6 +137,7 @@ function validate_(p) {
   });
   if(!/^@[A-Za-z][A-Za-z0-9_]{4,31}$/.test(out.contact)&&(!/^\+[\d ()-]{7,25}$/.test(out.contact)||out.contact.replace(/\D/g,'').length<7||out.contact.replace(/\D/g,'').length>15))throw Error('INVALID');
   out.consent=true;out.privacyVersion=version;out.requestId=p.requestId;
+  if(p.attribution!==undefined){if(props_().getProperty('MYPAGE_ATTRIBUTION_ENABLED')!=='true')throw Error('ATTRIBUTION_DISABLED');out.attribution=normalizeAttribution(p.attribution);}
   return out;
 }
 function book_() {
@@ -63,6 +179,7 @@ function recover_(s,r,index) {
     SpreadsheetApp.flush();
   }
   // Retry never appends: a timeout after setValues/flush reuses this exact target row.
+  confirmAttribution_(r,true);
   s.journal.getRange(index,9).setValue('SAVED');SpreadsheetApp.flush();r[8]='SAVED';
 }
 function saveLead(input) {
@@ -72,12 +189,14 @@ function saveLead(input) {
     var s=sheets_(), rows=s.journal.getDataRange().getValues();privacySheet_();
     // Recover older ambiguous writes before reserving another target row.
     for(var i=1;i<rows.length;i++)recover_(s,rows[i],i+1);
-    var digest=mac_(JSON.stringify([p.name,p.contact,p.city,p.job,p.consent,p.privacyVersion]),key);
+    var digest=mac_(JSON.stringify(saveDigestFields(p)),key);
     var fp=mac_(JSON.stringify([p.contact.toLowerCase().replace(/[ ()-]/g,''),p.city.toLowerCase(),p.job.toLowerCase()]),key);
     for(var j=1;j<rows.length;j++) {
       if(rows[j][0]===p.requestId) {
         if(rows[j][8]==='ERASING'||rows[j][8]==='ERASED')return {saved:false,protocol:'mypage-v2',requestId:p.requestId,code:'ERASED'};
+        if(attributionRevoked_(rows[j]))return {saved:false,protocol:'mypage-v2',requestId:p.requestId,code:'ATTRIBUTION_WITHDRAWN'};
         if(rows[j][1]!==digest)throw Error('ID_CONFLICT');
+        if(p.attribution)confirmAttribution_(rows[j],false);
         return {saved:rows[j][8]==='SAVED',protocol:'mypage-v2',requestId:p.requestId};
       }
       if(rows[j][2]===fp&&Date.now()-new Date(rows[j][3]).getTime()<86400000&&rows[j][8]==='SAVED')return {saved:false,protocol:'mypage-v2',requestId:p.requestId,code:'DUPLICATE'};
@@ -108,7 +227,7 @@ function doPost(e) {
     var result=saveLead(input);
     if(result.saved===true) {
       var normalized=validate_(input);
-      var confirmed=JSON.stringify({protocol:'mypage-save-v1',saved:true,requestId:result.requestId,verifiedAt:Math.floor(Date.now()/1000),digest:mac_(JSON.stringify([normalized.name,normalized.contact,normalized.city,normalized.job,normalized.consent,normalized.privacyVersion]),key)});
+      var confirmed=JSON.stringify({protocol:normalized.attribution?'mypage-save-attribution-v1':'mypage-save-v1',saved:true,requestId:result.requestId,verifiedAt:Math.floor(Date.now()/1000),digest:mac_(JSON.stringify(saveDigestFields(normalized)),key),...(normalized.attribution?{attributionSaved:true}:{})});
       result.confirmation={payload:confirmed,signature:mac_('save.'+confirmed,key)};
     }
     return json_(result);
@@ -131,11 +250,12 @@ function savedReceipt_(input) {
     if(!Number.isInteger(target)||target<2||target>s.leads.getLastRow())throw Error('ROW_CONFLICT');
     var p=payload_(r),key=props_().getProperty('MYPAGE_SIGNING_SECRET');
     if(p.requestId!==input.requestId||p.consent!==true||p.privacyVersion!==r[7]||!Number.isFinite(Date.parse(r[6])))throw Error('UNCONFIRMED');
-    var digest=mac_(JSON.stringify([p.name,p.contact,p.city,p.job,p.consent,p.privacyVersion]),key);
+    var digest=mac_(JSON.stringify(saveDigestFields(p)),key);
     if(!equal_(r[1],digest))throw Error('UNCONFIRMED');
     var current=s.leads.getRange(target,1,1,7).getValues()[0],expected=values_(r);
     if(current.some(function(v,i){return String(v)!==String(expected[i]);}))throw Error('ROW_CONFLICT');
-    var payload=JSON.stringify({protocol:'mypage-receipt-v1',requestId:r[0],nonce:input.nonce,state:'SAVED',digest:digest,consent:true,consentAt:r[6],privacyVersion:r[7],targetRow:target,verifiedAt:Math.floor(Date.now()/1000)});
+    if(p.attribution)confirmAttribution_(r,false);
+    var payload=JSON.stringify({protocol:p.attribution?'mypage-receipt-attribution-v1':'mypage-receipt-v1',requestId:r[0],nonce:input.nonce,state:'SAVED',digest:digest,consent:true,consentAt:r[6],privacyVersion:r[7],targetRow:target,verifiedAt:Math.floor(Date.now()/1000)});
     return {payload:payload,signature:mac_('receipt.'+payload,key)};
   } finally {lock.releaseLock();}
 }
@@ -158,7 +278,7 @@ function sendTelegram(text, detailed) {
   } catch(err) {return {ok:false,code:'UNKNOWN'};}
 }
 function notificationText_(r) {
-  return 'Новая заявка '+r[0]+'. Подробности доступны владельцу в закрытой таблице.';
+  return 'Новая заявка '+r[0]+'. Подробности доступны владельцу в закрытой таблице.\n'+attributionNotification_(r);
 }
 function detailedNotificationText_(r) {
   var application=payload_(r);
@@ -171,7 +291,8 @@ function detailedNotificationText_(r) {
     '💼 Работа: '+application.job,
     '',
     'Статус: Новая',
-    'Номер заявки: '+r[0]
+    'Номер заявки: '+r[0],
+    attributionNotification_(r)
   ].join('\n');
 }
 function allowsTelegramDetails_(r) {
@@ -370,6 +491,7 @@ function privacyMaintenance_() {
         // Durable tombstone BEFORE erasure: crash recovery must never recreate this candidate.
         s.journal.getRange(i+1,9).setValue('ERASING');SpreadsheetApp.flush();
         if(r[9]==='sent'&&e.row[7]==='none'){e.row[7]='unknown';e.row[9]='LEGACY_TELEGRAM_MANUAL';}
+        eraseAttribution_(r);
         s.leads.getRange(target,1,1,7).clearContent();SpreadsheetApp.flush();
         s.journal.getRange(i+1,1,1,13).setValues([[r[0],'','','','','','','','ERASED','',0,0,'']]);SpreadsheetApp.flush();
         e.row[3]='AWAIT_D1';privacyWrite_(e);

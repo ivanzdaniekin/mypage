@@ -17,6 +17,7 @@ export function harness() {
    setValues(values){if(fail==='notification-final'&&name==='MypageJournalV2'&&col===10&&values[0][0]==='sent'){fail='';throw Error('lost notification confirmation');}
     for(let i=0;i<n;i++){data[name][row-1+i]??=[];for(let j=0;j<m;j++)data[name][row-1+i][col-1+j]=literal(values[i][j]);}
     if(fail==='lead-write'&&name==='Лист1'){fail='';throw Error('ambiguous write')}
+    if(fail==='attribution-write'&&name==='MypageAttributionV1'){fail='';throw Error('ambiguous attribution write')}
     if(fail==='mark-saved'&&name==='MypageJournalV2'&&col===9){fail='';throw Error('ambiguous saved')}
     return this},
    setValue(value){return this.setValues([[value]])}

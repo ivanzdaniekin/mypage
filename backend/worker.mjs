@@ -1,4 +1,5 @@
 // No submitted fields/secrets in own logs; diagnostics use a pseudonymous UUID. D1 stores HMACs and metadata.
+import {normalizeAttribution,saveDigestFields} from '../assets/attribution.js';
 export function validate(p, version) {
   if (!p || p.consent !== true || !version || p.privacyVersion !== version || p.website ||
       !/^[0-9a-f-]{36}$/i.test(p.requestId || '')) throw Error('validation');
@@ -11,7 +12,11 @@ export function validate(p, version) {
   }
   if (!/^@[A-Za-z][A-Za-z0-9_]{4,31}$/.test(out.contact) &&
       (!/^\+[\d ()-]{7,25}$/.test(out.contact)||out.contact.replace(/\D/g,'').length<7||out.contact.replace(/\D/g,'').length>15)) throw Error('validation');
-  return {...out,consent:true,privacyVersion:version};
+  const lead = {...out,consent:true,privacyVersion:version};
+  if(p.attribution !== undefined) {
+    try {lead.attribution = normalizeAttribution(p.attribution);} catch {throw Error('validation');}
+  }
+  return lead;
 }
 export async function hmac(secret, text) {
   const key = await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
@@ -44,8 +49,10 @@ export async function verifySaveReceipt(receipt,key,requestId,lead,now=Math.floo
   const proof=receipt.confirmation;
   if(typeof proof?.payload!=='string'||proof.payload.length>4096||proof.signature!==await hmac(key,'save.'+proof.payload))throw Error('APPS_SIGNATURE');
   let r;try{r=JSON.parse(proof.payload);}catch{throw Error('APPS_SIGNATURE');}
-  const digest=await hmac(key,JSON.stringify([lead.name,lead.contact,lead.city,lead.job,lead.consent,lead.privacyVersion]));
-  if(r.protocol!=='mypage-save-v1'||r.saved!==true||r.requestId!==requestId||r.digest!==digest||!Number.isInteger(r.verifiedAt)||now-r.verifiedAt<0||now-r.verifiedAt>300)throw Error('APPS_SIGNATURE');
+  const digest=await hmac(key,JSON.stringify(saveDigestFields(lead)));
+  const protocol=lead.attribution?'mypage-save-attribution-v1':'mypage-save-v1';
+  if(r.protocol!==protocol||r.saved!==true||r.requestId!==requestId||r.digest!==digest||
+      (lead.attribution&&r.attributionSaved!==true)||!Number.isInteger(r.verifiedAt)||now-r.verifiedAt<0||now-r.verifiedAt>300)throw Error('APPS_SIGNATURE');
 }
 export async function handle(req, env, fetcher=fetch) {
   const origin='https://ivanzdaniekin.github.io';
@@ -69,6 +76,7 @@ export async function handle(req, env, fetcher=fetch) {
     const version = env.PRIVACY_VERSION === 'mypage-privacy-2026-11-04-v1' &&
       p?.privacyVersion === 'mypage-privacy-2026-11-05-v2' ? p.privacyVersion : env.PRIVACY_VERSION;
     const lead=validate(p,version);
+    if(lead.attribution && env.ATTRIBUTION_ENABLED!=='true')return reply(503,{saved:false});
     if(typeof p.turnstileToken!=='string'||p.turnstileToken.length>2048||!p.turnstileToken)return reply(400,{saved:false});
     const now=Math.floor(Date.now()/1000);
     if(await env.DB.prepare('SELECT id FROM erasures WHERE id=? AND expires>?').bind(p.requestId,now).first())return reply(410,{saved:false,code:'ERASED'});
@@ -90,18 +98,20 @@ export async function handle(req, env, fetcher=fetch) {
     const row=await env.DB.prepare('SELECT digest,saved FROM receipts WHERE id=?').bind(p.requestId).first();
     if(!row)return reply(410,{saved:false,code:'ERASED'});
     if(row.digest!==digest)return reply(409,{saved:false});
-    if(row.saved===1)return reply(200,{saved:true,requestId:p.requestId});
+    // Attributed retries re-check the source record: an owner may have withdrawn it since save.
+    if(row.saved===1&&!lead.attribution)return reply(200,{saved:true,requestId:p.requestId});
     const payload=JSON.stringify({...lead,requestId:p.requestId});
     const signature=await hmac(env.SIGNING_SECRET,now+'.'+payload);
     stage='APPS_RESPONSE';
     const receipt=await appsFetch(env.APPS_SCRIPT_URL,{timestamp:now,payload,signature},fetcher);
     if(receipt?.protocol==='mypage-v2'&&receipt.saved===false&&receipt.code==='DUPLICATE'&&receipt.requestId===p.requestId)return reply(409,{saved:false,code:'DUPLICATE'});
     if(receipt?.protocol==='mypage-v2'&&receipt.saved===false&&receipt.code==='ERASED'&&receipt.requestId===p.requestId)return reply(410,{saved:false,code:'ERASED'});
+    if(receipt?.protocol==='mypage-v2'&&receipt.saved===false&&receipt.code==='ATTRIBUTION_WITHDRAWN'&&receipt.requestId===p.requestId)return reply(409,{saved:false,code:'ATTRIBUTION_WITHDRAWN'});
     await verifySaveReceipt(receipt,env.SIGNING_SECRET,p.requestId,lead);
     stage='D1_CONFIRM';
     const confirmed=await env.DB.prepare('UPDATE receipts SET saved=1,updated=? WHERE id=? AND digest=? RETURNING id,saved').bind(now,p.requestId,digest).first();
     if(confirmed?.id!==p.requestId||confirmed.saved!==1)throw Error('D1_CONFIRM');
-    return reply(200,{saved:true,requestId:p.requestId});
+    return reply(200,{saved:true,requestId:p.requestId,...(lead.attribution?{attributionSaved:true}:{})});
   } catch(error) {
     if(error.message==='validation')return reply(400,{saved:false});
     if(error.message==='size')return reply(413,{saved:false});
