@@ -35,28 +35,6 @@ export function attributionFromSearch(search) {
   }
   return normalizeAttribution(input);
 }
-const navigationPaths = new Set(['/mypage/','/mypage/vakansii/','/mypage/rabotodatelyam/','/mypage/uk/','/mypage/uk/vakansii/']);
-// Called only after explicit choice. Copy only bounded public taxonomy values.
-export function attributionLink(href, current) {
-  if (!href || href.startsWith('#')) return href;
-  let page, target;
-  try { page = new URL(current); target = new URL(href, page); } catch { return href; }
-  if (!['http:','https:'].includes(page.protocol) || target.origin !== page.origin || !navigationPaths.has(target.pathname)) return href;
-  const input = attributionFromSearch(page.search);
-  for (const key of Object.keys(ATTRIBUTION_TAGS)) {
-    target.searchParams.delete(key);
-    const values = page.searchParams.getAll(key);
-    // Missing or rejected source must not manufacture an unknown-source URL.
-    if (values.length !== 1 || page.search.length > 4096) continue;
-    const raw = values[0];
-    if (raw.length > 48 || /[\u0000-\u001f\u007f-\u009f]/.test(raw)) continue;
-    const code = raw.trim().toLowerCase().replace(/-/g,'_');
-    if (input[key] && (key !== 'utm_source' || ATTRIBUTION_TAGS.utm_source.includes(aliases[code] || code))) {
-      target.searchParams.set(key, input[key]);
-    }
-  }
-  return target.pathname + target.search + target.hash;
-}
 export function saveDigestFields(lead) {
   const fields = [lead.name,lead.contact,lead.city,lead.job,lead.consent,lead.privacyVersion];
   if(lead.attribution !== undefined) fields.push(normalizeAttribution(lead.attribution));

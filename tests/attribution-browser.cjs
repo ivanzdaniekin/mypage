@@ -1,5 +1,5 @@
 // Isolated HTTP preview + fake Turnstile/API only. No production requests.
-const {chromium,webkit}=require('playwright');
+const {chromium,webkit,devices}=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -20,9 +20,9 @@ const root=path.resolve(__dirname,'..');
  const browser=engine==='webkit'?await webkit.launch():await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
  let cases=0;
  try {
- for(const route of ['','vakansii/','uk/','uk/vakansii/']) for(const mode of ['facebook','instagram','threads','google','direct','none','invalid','declined','legacy','internal','language','lost-ack','network-timeout','withdrawn','layout320','layout768','layout1440','internal-declined','back','copied','revoke','recruiter','none-declined','internal-no-consent']) {
+ for(const route of ['','vakansii/','uk/','uk/vakansii/']) for(const mode of ['facebook','instagram','threads','google','direct','none','invalid','declined','legacy','internal','language','lost-ack','network-timeout','withdrawn','layout320','layout768','layout1440','internal-declined','back','copied','revoke','recruiter','none-declined','internal-no-consent','iphone']) {
   const width=mode==='layout320'?320:mode==='layout1440'?1440:mode==='layout768'?768:390;
-  const context=await browser.newContext({viewport:{width,height:700}});
+  const context=await browser.newContext(mode==='iphone'?devices['iPhone 13']:{viewport:{width,height:700}});
   const page=await context.newPage();let posts=0,body;
   await context.route('**/*',async r=>{
    const request=r.request(),url=request.url();
@@ -44,31 +44,36 @@ const root=path.resolve(__dirname,'..');
   if(mode==='recruiter')query=query.replace('pl_general','recruiter_promotion');
   if(mode==='invalid')query='?utm_source='+encodeURIComponent('https://invalid.example')+'&utm_campaign='+encodeURIComponent('Synthetic Person')+'&utm_content='+'x'.repeat(100)+'&utm_term='+encodeURIComponent('synthetic@example.invalid');
   await page.goto(base+route+query+(mode==='direct'?'#application':''));
-  const navChoice=page.locator('[name="attributionNavigationConsent"]');
-  if(mode!=='legacy')assert.equal(await navChoice.isChecked(),false);
-  if(['internal','internal-declined','language','back','copied'].includes(mode)){
-   const link=mode==='language'?page.locator('.language-switch a:not([aria-current])'):page.locator(route.endsWith('vakansii/')?'header a[href="'+(route.startsWith('uk/')?'/mypage/uk/':'/mypage/')+'"]':'.card-link a');
-   const handle=await link.elementHandle();
-   await navChoice.focus();await navChoice.press('Space');
-   assert.equal(await navChoice.isChecked(),true);
-   const href=await handle.getAttribute('href');assert.ok(href.includes('utm_source=facebook'));
-   if(mode==='copied')await page.goto(new URL(href,base).href);
-   else await handle.click();
-   assert.equal(new URL(page.url()).search,query);
-   assert.equal(await page.locator('[name="attributionNavigationConsent"]').isChecked(),false);
-   if(mode==='back'){
-    await page.goBack();
-    assert.equal(await page.locator('[name="attributionNavigationConsent"]').isChecked(),false);
-    assert.equal(await page.locator('a[href*="utm_source="]').count(),0);
+  assert.equal(await page.locator('[name="attributionNavigationConsent"]').count(),0);
+  assert.equal(await page.locator('.attribution-choice:not(#candidate-form .attribution-choice)').count(),0);
+  assert.equal(await page.locator('[name="attributionConsent"]').count(),mode==='legacy'?0:1);
+  const originalLinks=await page.locator('a[href]').evaluateAll(links=>links.map(a=>a.getAttribute('href')));
+  if(['internal','internal-declined','language','back','copied','revoke'].includes(mode)){
+   await page.locator('a[href="#application"]').first().click();
+   const choice=page.locator('[name="attributionConsent"]');
+   await choice.focus();await choice.press('Space');assert.equal(await choice.isChecked(),true);
+   assert.deepEqual(await page.locator('a[href]').evaluateAll(links=>links.map(a=>a.getAttribute('href'))),originalLinks);
+   if(mode==='revoke'){await choice.uncheck();assert.equal(await choice.isChecked(),false);}
+   await page.locator('.application-close').click();
+   if(mode!=='revoke'){
+    const link=mode==='language'?page.locator('.language-switch a:not([aria-current])'):page.locator(route.endsWith('vakansii/')?'header a[href="'+(route.startsWith('uk/')?'/mypage/uk/':'/mypage/')+'"]':'.card-link a');
+    const href=await link.getAttribute('href');assert.ok(!href.includes('utm_'));
+    if(mode==='copied')await page.goto(new URL(href,base).href);
+    else await link.click();
+    assert.equal(new URL(page.url()).search,'');
+    assert.equal(await page.locator('[name="attributionConsent"]').isChecked(),false);
+    if(mode==='back'){
+     await page.goBack();
+     assert.equal(new URL(page.url()).search,query);
+     assert.equal(await page.locator('[name="attributionConsent"]').isChecked(),false);
+     await page.goForward();assert.equal(new URL(page.url()).search,'');
+     assert.equal(await page.locator('[name="attributionConsent"]').isChecked(),false);
+    }
    }
   }
   if(mode==='internal-no-consent'){
    await page.locator(route.endsWith('vakansii/')?'header a[href="'+(route.startsWith('uk/')?'/mypage/uk/':'/mypage/')+'"]':'.card-link a').click();
    assert.equal(new URL(page.url()).search,'');
-  }
-  if(mode==='revoke'){
-   await navChoice.check();assert.ok(await page.locator('a[href*="utm_source="]').count()>0);
-   await navChoice.uncheck();assert.equal(await page.locator('a[href*="utm_source="]').count(),0);
   }
   if(mode!=='direct')await page.locator('a[href="#application"]').first().click();
   const form=page.locator('#candidate-form');await form.waitFor({state:'visible'});
@@ -85,9 +90,9 @@ const root=path.resolve(__dirname,'..');
   assert.equal(body.consent,true);assert.equal(body.privacyVersion,'mypage-privacy-2026-11-05-v2');
   if(['declined','legacy','internal-declined','none-declined','revoke'].includes(mode))assert.equal(body.attribution,undefined);
   else {
-   const expected=['none','invalid','internal-no-consent'].includes(mode)?'unknown':source;
+   const expected=['none','invalid','internal-no-consent','internal','language','back','copied'].includes(mode)?'unknown':source;
    assert.equal(body.attribution.utm_source,expected);assert.equal(body.attribution.noticeVersion,ATTRIBUTION_NOTICE);assert.equal(body.attribution.consent,true);
-   assert.equal(body.attribution.utm_campaign,['none','invalid','internal-no-consent'].includes(mode)?'':mode==='recruiter'?'recruiter_promotion':'pl_general');
+   assert.equal(body.attribution.utm_campaign,['none','invalid','internal-no-consent','internal','language','back','copied'].includes(mode)?'':mode==='recruiter'?'recruiter_promotion':'pl_general');
    if(mode==='invalid'){assert.equal(body.attribution.utm_content,'');assert.equal(body.attribution.utm_term,'');}
   }
   const status=await page.locator('#application-status').textContent();
@@ -105,15 +110,15 @@ const root=path.resolve(__dirname,'..');
    assert.ok(url.startsWith(base));assert.equal(r.request().method(),'GET');return r.continue();
   });
   const page=await context.newPage();await page.goto(base+'rabotodatelyam/?utm_source=threads&utm_campaign=recruiter_promotion&fbclid=discard');
-  const choice=page.locator('[name="attributionNavigationConsent"]');await choice.check();
-  const home=page.locator('header a').first();assert.match(await home.getAttribute('href'),/utm_source=threads&utm_campaign=recruiter_promotion$/);
+  assert.equal(await page.locator('.attribution-choice').count(),0);
+  const home=page.locator('header a').first();assert.equal(await home.getAttribute('href'),'/mypage/');
+  assert.equal(await page.locator('a[href*="utm_"]').count(),0);
   assert.equal(await page.locator('a[href*="fbclid"]').count(),0);
   assert.equal(await page.locator('a[href="https://t.me/i_One_Zd"]').count(),1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  await choice.uncheck();assert.equal(await home.getAttribute('href'),'/mypage/');
   assert.deepEqual(await page.evaluate(()=>[Object.keys(localStorage),Object.keys(sessionStorage),document.cookie]),[[],[],'']);
   await context.close();cases++;
  }
- console.log('PASS '+engine+': '+cases+' isolated cases (96 RU/UK mock submissions, 4 read-only employer layouts); no production requests.');
+ console.log('PASS '+engine+': '+cases+' isolated cases (100 RU/UK mock submissions, 4 read-only employer layouts); no production requests.');
  } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exit(1)});

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {ATTRIBUTION_NOTICE,ATTRIBUTION_TAGS,attributionLink,attributionFromSearch,normalizeAttribution,saveDigestFields} from '../assets/attribution.js';
+import {ATTRIBUTION_NOTICE,ATTRIBUTION_TAGS,attributionFromSearch,normalizeAttribution,saveDigestFields} from '../assets/attribution.js';
 import {handle,hmac,validate,verifySaveReceipt} from '../backend/worker.mjs';
 import {reconciliationPlan} from '../backend/reconciliation.mjs';
 import {harness} from './apps-harness.mjs';
@@ -144,16 +144,6 @@ test('bounded campaign taxonomy is identical in browser, Worker and Apps Script'
   assert.deepEqual(JSON.parse(JSON.stringify(h.ctx.normalizeAttribution(a))),a);
   assert.deepEqual(validate({...lead,attribution:a},lead.privacyVersion).attribution,a);
  }
-});
-test('navigation carries only approved common tags and never consent, IDs or hash-only links',()=>{
- const current='https://ivanzdaniekin.github.io/mypage/?utm_source=ig&utm_campaign=recruiter_promotion&fbclid=do-not-copy&email=synthetic%40example.invalid#application';
- const result=new URL(attributionLink('/mypage/uk/vakansii/#application',current),current);
- assert.equal(result.search,'?utm_source=instagram&utm_campaign=recruiter_promotion');assert.equal(result.hash,'#application');
- for(const href of ['#application','#contacts','https://outside.invalid/','mailto:synthetic@example.invalid','/mypage/privacy/','/mypage/manual-form-test/'])assert.equal(attributionLink(href,current),href);
- assert.equal(attributionLink('/mypage/vakansii/','https://ivanzdaniekin.github.io/mypage/?utm_campaign=Synthetic%20Person&fbclid=anything'),'/mypage/vakansii/');
- assert.equal(attributionLink('/mypage/uk/','https://ivanzdaniekin.github.io/mypage/'),'/mypage/uk/');
- assert.equal(attributionLink('/mypage/uk/','https://ivanzdaniekin.github.io/mypage/?utm_source=facebook&utm_source=google'),'/mypage/uk/');
- for(const source of ['facebook%0A','https%3A%2F%2Fexample.invalid','Synthetic%20Person'])assert.equal(attributionLink('/mypage/uk/','https://ivanzdaniekin.github.io/mypage/?utm_source='+source),'/mypage/uk/');
 });
 test('staged installation and feature-only rollback preserve ordinary applications and Telegram formatting',async()=>{
  for(const [worker,apps,metadata] of [[false,false,false],[false,false,true],[false,true,true],[true,true,true],[false,false,true]]) {
