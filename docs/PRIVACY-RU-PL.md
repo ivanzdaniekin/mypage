@@ -57,7 +57,7 @@ D1-квитанции хранятся до 7 дней плюс интервал
 Administratorem danych jest Ivan Zdaniekin, osoba fizyczna zajmująca się doborem kandydatów do pracy w Polsce. Kontakt w sprawach danych i wycofania zgody: ivanz.astarta@gmail.com. Adres do korespondencji: aleja Powstańców Wielkopolskich 51, 85-090 Bydgoszcz, Polska.
 
 ### 2. Źródła i zakres danych
-Polityka obejmuje formularze reklamowe Facebooka i Instagrama oraz formularz https://ivanzdaniekin.github.io/mypage/. Formularze Meta mogą zbierać imię i nazwisko, telefon, miasto i preferowaną pracę. Formularz witryny zbiera imię, telefon z numerem kierunkowym lub Telegram, miasto i rodzaj pracy. Podczas dalszej rozmowy można dobrowolnie doprecyzować oczekiwania zawodowe.
+Polityka obejmuje formularze reklamowe Facebooka i Instagrama oraz formularz https://ivanzdaniekin.github.io/mypage/. Formularze Meta mogą zbierać imię i nazwisko, telefon, miasto i preferowaną pracę. Formularz witryny zbiera imię, telefon z numerem kierunkowym, miasto i rodzaj pracy. Podczas dalszej rozmowy można dobrowolnie doprecyzować oczekiwania zawodowe.
 
 Dla formularza witryny zapisywane są także zgoda, wersja polityki, czas otrzymania zgody przez serwer, identyfikator zgłoszenia oraz dziennik zapisu i powiadomień. Do ochrony wykorzystywane są adres IP, metadane żądania i wynik Turnstile. D1 przechowuje identyfikatory HMAC, czas i potwierdzenia, a nie jawne dane kontaktowe. Cloudflare otrzymuje IP i wykorzystuje go przy kontroli antyspamowej. Logi usługodawców mogą zawierać IP i metadane. Własne komunikaty diagnostyczne aplikacji zawierają kody etapów i identyfikator zgłoszenia.
 

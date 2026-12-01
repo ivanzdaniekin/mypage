@@ -1,4 +1,5 @@
 import { config } from './leads-config.js?v=telegram-v2';
+import { applicationAttribution } from './attribution-ui.js';
 const dialog = document.querySelector('#application');
 const closeButton = dialog.querySelector('.application-close');
 const applicationHash = '#application';
@@ -22,6 +23,7 @@ const copy = ukrainian ? {
   disabled: 'Приймання заявок тимчасово призупинено. Спробуйте пізніше.',
   duplicate: 'Схожа заявка вже існує. Повторно надсилати її не потрібно.',
   erased: 'Цю заявку видалено або згоду відкликано. Не надсилайте її повторно.',
+  attributionWithdrawn: 'Згоду на джерело цієї заявки відкликано. Не надсилайте заявку повторно; уточніть її стан у рекрутера.',
   unconfirmed: 'Підтвердження не отримано. Заявка могла зберегтися. Не надсилайте її повторно й не оновлюйте сторінку. Для перевірки повідомте рекрутеру номер заявки: '
 } : {
   instructions: 'Заполните поля и подтвердите согласие. Не отправляйте документы или чувствительные сведения.',
@@ -37,6 +39,7 @@ const copy = ukrainian ? {
   disabled: 'Приём заявок временно выключен. Попробуйте позже.',
   duplicate: 'Похожая заявка уже существует. Повторно отправлять её не нужно.',
   erased: 'Эта заявка удалена или согласие отозвано. Не отправляйте её повторно.',
+  attributionWithdrawn: 'Согласие на источник этой заявки отозвано. Не отправляйте заявку повторно; уточните её состояние у рекрутера.',
   unconfirmed: 'Подтверждение не получено: заявка могла сохраниться. Не отправляйте её повторно и не обновляйте страницу. Для проверки сообщите рекрутеру номер заявки: '
 };
 let widget, turnstileToken = '', busy = false, attempt = null, finished = false, uncertain = false;
@@ -173,6 +176,8 @@ form.addEventListener('submit', async event => {
   const job = data.job.replace(/[\r\n\t]+/g, ' ').trim();
   const fields = {name:data.name.trim(), contact, city:data.city.trim(), job,
     consent:data.consent === 'yes', privacyVersion:config.privacyVersion};
+  const attribution = applicationAttribution();
+  if (attribution) fields.attribution = attribution;
   const serialized = JSON.stringify(fields);
   // Preserve request ID on retry of identical content; never store personal data in browser storage.
   if (!attempt || attempt.content !== serialized) attempt = {id:crypto.randomUUID(),content:serialized};
@@ -188,12 +193,14 @@ form.addEventListener('submit', async event => {
       body:JSON.stringify({...fields, requestId:id, website:data.website,
         turnstileToken:token})});
     const receipt = await response.json();
-    if (!response.ok || receipt.saved !== true || receipt.requestId !== id) {
+    if (!response.ok || receipt.saved !== true || receipt.requestId !== id ||
+        (fields.attribution && receipt.attributionSaved !== true)) {
       if (response.status === 429) throw new Error('rate');
       if (response.status === 403) throw new Error('captcha');
       if (response.status === 400 || response.status === 413) throw new Error('validation');
       if (response.status === 503) throw new Error('disabled');
       if (response.status === 409 && receipt.code === 'DUPLICATE') throw new Error('duplicate');
+      if (response.status === 409 && receipt.code === 'ATTRIBUTION_WITHDRAWN') throw new Error('attributionWithdrawn');
       if (response.status === 410 && receipt.code === 'ERASED') throw new Error('erased');
       throw new Error('unconfirmed');
     }
@@ -204,9 +211,9 @@ form.addEventListener('submit', async event => {
     showSubmissionStatus(copy.saved);
   } catch (error) {
     const outcome = error.message;
-    const known = ['rate', 'captcha', 'validation', 'disabled', 'duplicate', 'erased'].includes(outcome);
+    const known = ['rate', 'captcha', 'validation', 'disabled', 'duplicate', 'erased', 'attributionWithdrawn'].includes(outcome);
     const message = known ? copy[outcome] : null;
-    uncertain = !message || outcome === 'duplicate' || outcome === 'erased';
+    uncertain = !message || outcome === 'duplicate' || outcome === 'erased' || outcome === 'attributionWithdrawn';
     showSubmissionStatus(message || copy.unconfirmed + id);
   } finally {
     clearTimeout(timer);

@@ -4,5 +4,7 @@ export const config = Object.freeze({
   endpoint: 'https://ivan-praca-leads.ivan-zdaniekin.workers.dev/applications',
   turnstileSiteKey: '0x4AAAAAAFzU6aTvGqvJeIwL',
   privacyApproved: true,
-  privacyVersion: 'mypage-privacy-2026-11-05-v2'
+  privacyVersion: 'mypage-privacy-2026-11-05-v2',
+  // Keep off until the separate attribution notice and backend migration are approved.
+  attributionEnabled: false
 });
